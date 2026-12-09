@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f7f5f0">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="單字本">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>我的英文單字本</title>
+<style>
+:root{--bg:#f7f5f0;--paper:#fff;--ink:#252923;--muted:#7c8178;--green:#55745d;--line:#e8e6df;--red:#b54d45}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Noto Sans TC",sans-serif}
+header{padding:calc(env(safe-area-inset-top) + 20px) 20px 18px;background:var(--bg)}
+h1{font-size:27px;margin:0 0 5px;letter-spacing:-.5px}.sub{color:var(--muted);font-size:13px}
+main{padding:0 16px 105px;max-width:680px;margin:auto}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0 20px}
+button,.filebtn{border:0;border-radius:14px;padding:14px 12px;font-size:15px;font-weight:650;background:var(--green);color:white;cursor:pointer;display:inline-flex;justify-content:center;align-items:center;gap:7px}
+button.secondary,.filebtn.secondary{background:#e9eee8;color:var(--green)}
+input,textarea{font:inherit;border:1px solid var(--line);border-radius:12px;padding:12px;background:white;width:100%;color:var(--ink)}
+.search{margin:0 0 14px}
+.sectionhead{display:flex;justify-content:space-between;align-items:center;margin:18px 2px 10px}
+.sectionhead strong{font-size:16px}.count{font-size:12px;color:var(--muted)}
+.word{background:var(--paper);border:1px solid var(--line);border-radius:17px;padding:15px;margin:9px 0;box-shadow:0 2px 8px #282d2410}
+.wordtop{display:flex;justify-content:space-between;gap:10px;align-items:center}
+.wordname{font-size:21px;font-weight:750;overflow-wrap:anywhere}
+.ipa{color:var(--muted);font-size:14px;margin-top:5px}.meaning{margin-top:8px;font-size:15px}
+.tools{display:flex;gap:6px}.tools button{padding:8px 10px;border-radius:10px;font-size:13px}
+.tools .del{background:#f7e9e7;color:var(--red)}
+.empty{padding:30px 18px;text-align:center;color:var(--muted);background:white;border:1px dashed #d9d8d0;border-radius:17px;line-height:1.7}
+.bottom{position:fixed;bottom:0;left:0;right:0;background:#ffffffed;backdrop-filter:blur(12px);border-top:1px solid var(--line);padding:12px 18px calc(env(safe-area-inset-bottom) + 12px);display:flex;justify-content:center}
+.bottom small{color:var(--muted);font-size:11px}
+dialog{border:0;border-radius:22px;padding:22px;width:min(92vw,440px);box-shadow:0 15px 60px #0003}
+dialog::backdrop{background:#18201866}
+dialog h2{margin:0 0 16px;font-size:20px}
+.field{margin:11px 0}.field label{display:block;font-size:12px;color:var(--muted);margin:0 0 6px}
+.modalactions{display:flex;gap:8px;margin-top:18px}.modalactions button{flex:1}
+#status{font-size:12px;color:var(--muted);margin:8px 2px;min-height:18px}
+#photo{display:none}
+.hint{font-size:12px;color:var(--muted);line-height:1.6;margin:12px 2px}
+</style>
+</head>
+<body>
+<header><h1>我的英文單字本</h1><div class="sub">把看到的英文，慢慢收進自己的字典。</div></header>
+<main>
+  <div class="actions">
+    <label class="filebtn" for="photo">📷 拍照／選照片</label>
+    <button class="secondary" id="addBtn">＋ 手動新增</button>
+    <input id="photo" type="file" accept="image/*" capture="environment">
+  </div>
+  <div id="status">單字只儲存在這台 iPhone 的此 App 資料中。</div>
+  <input class="search" id="search" placeholder="搜尋英文或中文…" autocomplete="off">
+  <div class="sectionhead"><strong>我的單字</strong><span class="count" id="count">0 個單字</span></div>
+  <div id="list"></div>
+  <p class="hint">照片辨識會先擷取英文文字，再由你挑選要收藏的單字。音標與中文可在編輯時補上；發音使用 iPhone 內建英文語音。</p>
+</main>
+<div class="bottom"><small>MY ENGLISH WORDS　·　個人單字資料庫</small></div>
+
+<dialog id="editor">
+  <h2 id="dialogTitle">新增單字</h2>
+  <div class="field"><label>英文單字</label><input id="wordInput" autocapitalize="none" autocomplete="off"></div>
+  <div class="field"><label>音標（IPA）</label><input id="ipaInput" placeholder="例如 /ˈæp.əl/"></div>
+  <div class="field"><label>中文翻譯</label><textarea id="meaningInput" rows="2" placeholder="輸入中文意思"></textarea></div>
+  <div class="modalactions"><button class="secondary" id="cancelBtn">取消</button><button id="saveBtn">儲存</button></div>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script>
+const KEY='my-english-words-v1';
+let words=JSON.parse(localStorage.getItem(KEY)||'[]'), editingId=null;
+const $=id=>document.getElementById(id);
+function persist(){localStorage.setItem(KEY,JSON.stringify(words));render()}
+function render(){
+ const q=$('search').value.trim().toLowerCase();
+ const shown=words.filter(w=>(w.word+' '+w.ipa+' '+w.meaning).toLowerCase().includes(q));
+ $('count').textContent=`${words.length} 個單字`;
+ $('list').innerHTML='';
+ if(!shown.length){$('list').innerHTML='<div class="empty">目前還沒有單字。<br>按「拍照／選照片」或「手動新增」開始建立。</div>';return}
+ shown.forEach(w=>{
+  const el=document.createElement('article');el.className='word';
+  const top=document.createElement('div');top.className='wordtop';
+  const info=document.createElement('div');
+  const name=document.createElement('div');name.className='wordname';name.textContent=w.word;
+  const ipa=document.createElement('div');ipa.className='ipa';ipa.textContent=w.ipa||'尚未填寫音標';
+  info.append(name,ipa);
+  const tools=document.createElement('div');tools.className='tools';
+  const speak=document.createElement('button');speak.className='secondary';speak.textContent='🔊';speak.title='播放發音';speak.onclick=()=>{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(w.word);u.lang='en-US';speechSynthesis.speak(u)};
+  const edit=document.createElement('button');edit.className='secondary';edit.textContent='編輯';edit.onclick=()=>openEditor(w);
+  const del=document.createElement('button');del.className='del';del.textContent='刪除';del.onclick=()=>{if(confirm(`確定刪除「${w.word}」？`)){words=words.filter(x=>x.id!==w.id);persist()}};
+  tools.append(speak,edit,del);top.append(info,tools);
+  const meaning=document.createElement('div');meaning.className='meaning';meaning.textContent=w.meaning||'尚未填寫中文翻譯';
+  el.append(top,meaning);$('list').append(el);
+ });
+}
+function openEditor(w=null){
+ editingId=w?.id||null;$('dialogTitle').textContent=w?'編輯單字':'新增單字';
+ $('wordInput').value=w?.word||'';$('ipaInput').value=w?.ipa||'';$('meaningInput').value=w?.meaning||'';
+ $('editor').showModal();$('wordInput').focus();
+}
+$('addBtn').onclick=()=>openEditor();
+$('cancelBtn').onclick=()=>$('editor').close();
+$('saveBtn').onclick=()=>{
+ const word=$('wordInput').value.trim();if(!word){alert('請輸入英文單字');return}
+ const data={word,ipa:$('ipaInput').value.trim(),meaning:$('meaningInput').value.trim()};
+ if(editingId){words=words.map(w=>w.id===editingId?{...w,...data}:w)}
+ else if(words.some(w=>w.word.toLowerCase()===word.toLowerCase())){alert('這個單字已經在清單裡了');return}
+ else words.unshift({id:crypto.randomUUID(),...data});
+ persist();$('editor').close();
+};
+$('search').oninput=render;
+$('photo').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return;
+ if(!window.Tesseract){$('status').textContent='辨識工具載入失敗，請確認網路後重試。';return}
+ $('status').textContent='正在辨識照片文字，請稍候…';
+ try{
+  const result=await Tesseract.recognize(file,'eng');
+  const raw=result.data.text;
+  const candidates=[...new Set((raw.match(/[A-Za-z][A-Za-z'-]{1,}/g)||[]).map(x=>x.trim()).filter(x=>x.length>1))];
+  if(!candidates.length){$('status').textContent='沒有辨識到明確的英文單字，請換一張清晰照片。';return}
+  const existing=new Set(words.map(w=>w.word.toLowerCase()));
+  const fresh=candidates.filter(x=>!existing.has(x.toLowerCase()));
+  if(!fresh.length){$('status').textContent='照片中的英文都已經收藏過了。';return}
+  const selected=prompt('辨識到以下英文（以逗號分隔）。刪掉不想收藏的字：',fresh.join(', '));
+  if(selected===null){$('status').textContent='已取消新增。';return}
+  const picked=selected.split(/[,，\n]/).map(x=>x.trim()).filter(Boolean);
+  picked.forEach(word=>{if(!words.some(w=>w.word.toLowerCase()===word.toLowerCase()))words.unshift({id:crypto.randomUUID(),word,ipa:'',meaning:''})});
+  persist();$('status').textContent=`完成！新增 ${picked.length} 個候選單字；請編輯補上音標與中文。`;
+ }catch(err){$('status').textContent='照片辨識失敗，請確認網路或換張照片再試。'}
+ e.target.value='';
+};
+if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
+render();
+</script>
+</body></html>
